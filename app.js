@@ -20,11 +20,13 @@ const questions = n => qty(n, 'запитання', 'запитання', 'за�
 const themes = n => qty(n, 'тема', 'теми', 'тем');
 const storageKey = 'nrk.training.v2.' + location.pathname.replace(/index[.]html$/, '');
 let bank, byId, topics, ordered;
-let state = {answers: {}, study: null, repeat: null};
+let state = {answers: {}, study: null, repeat: null, exam: null};
 const mistakes = () => ordered.filter(id => state.answers[id] === false);
 const unseen = () => ordered.filter(id => !(id in state.answers));
 const mastered = ids => ids.filter(id => state.answers[id] === true).length;
 const exact = (q, picked) => picked.length === q.correct.length && q.correct.every(x => picked.includes(x));
+const validPick = (q, picked) => Array.isArray(picked) && new Set(picked).size === picked.length &&
+  (q.type === 'multiple' || picked.length <= 1) && picked.every(id => q.options.some(o => o.id === id));
 
 function unavailable() {
   $('#warning').hidden = false;
@@ -52,11 +54,17 @@ function restore() {
       new Set(s.ids).size !== s.ids.length || !Number.isInteger(s.i) ||
       s.i < 0 || s.i >= s.ids.length || !Array.isArray(s.picked) || typeof s.checked !== 'boolean') continue;
     const q = byId.get(s.ids[s.i]);
-    if (s.picked.every(id => q.options.some(o => o.id === id)) &&
-        new Set(s.picked).size === s.picked.length && (q.type === 'multiple' || s.picked.length <= 1) &&
-        (!s.checked || s.picked.length)) {
+    if (validPick(q, s.picked) && (!s.checked || s.picked.length)) {
       state[key] = {ids: s.ids, i: s.i, picked: s.picked, checked: s.checked};
     }
+  }
+  const e = saved.exam;
+  if (e && Array.isArray(e.ids) && e.ids.length === examSize && new Set(e.ids).size === examSize &&
+      Array.isArray(e.picks) && e.picks.length === examSize && typeof e.done === 'boolean' &&
+      Number.isInteger(e.i) && e.i >= 0 && e.i < examSize &&
+      e.ids.every((id,i) => byId.has(id) && validPick(byId.get(id), e.picks[i]) &&
+        (e.picks[i].length || (!e.done && i >= e.i)))) {
+    state.exam = {ids:e.ids, picks:e.picks, i:e.i, done:e.done};
   }
 }
 
@@ -81,10 +89,12 @@ function updateHeader(repeat) {
   $('#arc').setAttribute('stroke-dasharray', `${good / total * 100} 100`);
   $('#count').textContent = bad;
   $('#count').classList.toggle('nonzero', bad > 0);
-  $('#reset').hidden = !Object.keys(state.answers).length && !state.study && !state.repeat;
+  $('#reset').hidden = !Object.keys(state.answers).length && !state.study && !state.repeat && !state.exam;
   const catalog = location.hash === '#library';
+  const exam = location.hash === '#exam';
+  $('#exam-tab').setAttribute('aria-current', exam ? 'page' : 'false');
   $('#library-tab').setAttribute('aria-current', catalog ? 'page' : 'false');
-  $('#home-tab').setAttribute('aria-current', repeat || catalog ? 'false' : 'page');
+  $('#home-tab').setAttribute('aria-current', repeat || catalog || exam ? 'false' : 'page');
   $('#errors-tab').setAttribute('aria-current', repeat ? 'page' : 'false');
 }
 
@@ -186,11 +196,11 @@ function choose() {
   refresh();
 }
 function resetProgress() {
-  openDialog('Скинути прогрес?', `<p>Усі відповіді, помилки й незавершені заняття в цьому браузері буде видалено. Відновити їх не вдасться.</p>
+  openDialog('Скинути прогрес?', `<p>Усі відповіді, помилки, незавершені заняття та дані іспиту в цьому браузері буде видалено. Відновити їх не вдасться.</p>
     <div class="dialog-bottom"><button class="outline" id="cancel">Скасувати</button><button class="danger" id="confirm-reset">Скинути прогрес</button></div>`);
   $('#cancel').onclick = () => modal.close();
   $('#confirm-reset').onclick = () => {
-    state = {version:bank.version, answers:{}, study:null, repeat:null};
+    state = {version:bank.version, answers:{}, study:null, repeat:null, exam:null};
     save();
     modal.close();
     go('home');
@@ -421,25 +431,150 @@ function option(q, s, {id, text}) {
     <span>${esc(text)}${note ? `<strong>${icon(right ? 'Check' : 'X')}${note}</strong>` : ''}</span>
   </label>`;
 }
-function explanation(q, s, repeat) {
+function explanation(q, s, repeat, review = false) {
   const ok = exact(q,s.picked);
-  const hint = ok ? (repeat ? 'Запитання прибрано зі списку помилок.' : '') :
+  const hint = review ? '' : ok ? (repeat ? 'Запитання прибрано зі списку помилок.' : '') :
     'Запитання залишиться в розділі «Мої помилки» до правильної відповіді.';
-  return `<div class="explanation ${ok ? 'correct' : 'incorrect'}" id="feedback" tabindex="-1">
+  return `<div class="explanation ${ok ? 'correct' : 'incorrect'}" ${review ? '' : 'id="feedback" tabindex="-1"'}>
     <h2>${icon(ok ? 'CircleCheck' : 'CircleAlert')}${ok ? 'Правильно!' : 'Є помилка'}</h2>
     <p>${esc(q.explanation)}</p>${hint ? `<p class="hint">${hint}</p>` : ''}
   </div>`;
 }
 
+// Іспит зберігає власні відповіді, незалежно від занять та повторення помилок.
+const examSize = 20;
+const examPoints = 100 / examSize;
+const grades = [
+  {min:90, label:'Відмінно'},
+  {min:80, label:'Добре'},
+  {min:70, label:'Задовільно'},
+  {min:0, label:'Незадовільно'}
+];
+const gradeFor = percent => grades.find(grade => percent >= grade.min);
+function gradeTable() {
+  return `<table class="grades">
+    <thead><tr><th scope="col">Оцінка</th><th scope="col">Правильно</th><th scope="col">Бал</th></tr></thead>
+    <tbody>${grades.map(({min,label},i) => {
+      const max = i ? grades[i-1].min / examPoints - 1 : examSize;
+      return `<tr><th scope="row">${label}</th><td>${min / examPoints}–${max}</td>
+        <td>${min}–${i ? grades[i-1].min - 1 : 100}%</td></tr>`;
+    }).join('')}</tbody></table>
+    <a class="rubric" href="https://sprotyvg7.com.ua/wp-content/uploads/2022/12/Настанова-БП-КСЛ-27.12.pdf#page=103" ${outside}>
+      Настанова Сил логістики ЗСУ, с. 101 (PDF) ${icon('ExternalLink')}</a>`;
+}
+function sampleExam() {
+  const pool = ordered.slice();
+  // Часткове перемішування Фішера — Єйтса без повторів.
+  for (let i = 0; i < examSize; i++) {
+    const j = i + Math.floor(Math.random() * (pool.length - i));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, examSize);
+}
+function beginExam() {
+  const ids = sampleExam();
+  state.exam = {ids, picks:ids.map(() => []), i:0, done:false};
+  save();
+  render();
+}
+function moveExam(i) {
+  state.exam.i = i;
+  save();
+  render();
+}
+function confirmExam() {
+  openDialog('Завершити іспит?', `<p>Ви відповіли на всі ${examSize} запитань. Після завершення змінити відповіді вже не можна.</p>
+    <div class="dialog-bottom"><button class="outline" id="cancel">Назад</button>
+    <button class="primary" id="grade-exam">Завершити іспит</button></div>`);
+  $('#cancel').onclick = () => modal.close();
+  $('#grade-exam').onclick = () => {
+    state.exam.done = true;
+    save();
+    render();
+  };
+}
+function confirmRetake() {
+  const replace = state.exam.done ? 'Поточний результат і розбір відповідей буде замінено.' :
+    'Відповіді незавершеної спроби буде видалено.';
+  openDialog('Почати новий іспит?', `<p>Ви отримаєте нову випадкову добірку. ${replace} Прогрес навчання збережеться.</p>
+    <div class="dialog-bottom"><button class="outline" id="cancel">Скасувати</button>
+    <button class="primary" id="new-exam-confirm">Почати іспит</button></div>`);
+  $('#cancel').onclick = () => modal.close();
+  $('#new-exam-confirm').onclick = beginExam;
+}
+function examPage() {
+  document.title = 'НРК Тренажер — Іспит';
+  if (state.exam?.done) return examResult(state.exam);
+  if (state.exam) return lesson('exam');
+  main.innerHTML = `<section class="card exam-intro">
+    <div class="exam-title"><span class="tile">${icon('ClipboardCheck')}</span><h1>Іспит з НРК</h1></div>
+    <p>${examSize} випадкових запитань з усього банку без повторів. За кожну правильну відповідь ви отримуєте <b>${examPoints}%</b>.</p>
+    <p>Якщо правильних варіантів кілька, виберіть усі й лише їх. Пояснення з’являться після завершення іспиту.</p>
+    <button class="primary" id="start-exam">Почати іспит ${icon('ArrowRight')}</button>
+    <h2>Шкала оцінювання</h2>${gradeTable()}
+  </section>`;
+  $('#start-exam').onclick = beginExam;
+}
+function examResult(attempt) {
+  document.title = 'НРК Тренажер — Результат іспиту';
+  const rows = attempt.ids.map((id,i) => {
+    const q = byId.get(id), picked = attempt.picks[i];
+    return {q, picked, ok:exact(q, picked)};
+  });
+  const good = rows.filter(row => row.ok).length;
+  const score = good * examPoints;
+  const grade = gradeFor(score);
+  const passed = grade.min > 0;
+  main.innerHTML = `<section class="narrow exam-result">
+    <div class="card result-card">
+      <div class="result-head ${passed ? 'correct' : 'incorrect'}">
+        <div class="score">
+          <svg aria-hidden="true" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44"/>
+            <circle cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="${score} 100"/></svg>
+          <strong id="exam-percent">${score}%</strong>
+        </div>
+        <div><span>Результат іспиту</span><h1 id="exam-grade">${grade.label}</h1>
+          <p>Правильно <b id="exam-count">${good} з ${examSize}</b></p></div>
+        <button class="primary" id="retake">${icon('RotateCcw')}Новий іспит</button>
+      </div>
+      <details class="scale"><summary>Шкала оцінювання</summary>${gradeTable()}</details>
+    </div>
+    <div class="section-bar"><h2>Розбір відповідей</h2>
+      ${good < examSize ? `<label class="only-errors"><input id="only-errors" type="checkbox">Лише помилки (${examSize-good})</label>` : ''}
+    </div>
+    <div class="review-list">${rows.map(({q,picked,ok},i) => {
+      const answer = {picked, checked:true};
+      return `<details class="card review-item ${ok ? 'correct' : 'incorrect'}">
+        <summary><span class="review-mark">${icon(ok ? 'CircleCheck' : 'CircleAlert')}
+          <span class="sr">${ok ? 'Правильно' : 'Помилка'}</span></span>
+          <span>${i+1}. ${esc(q.prompt)}</span>${icon('ChevronRight')}</summary>
+        <div class="review-content">${q.table ? illustration(q.table) : ''}
+          <form>${q.options.map(o=>option(q,answer,o)).join('')}</form>
+          ${explanation(q,answer,false,true)}${sources(q)}
+        </div>
+      </details>`;
+    }).join('')}</div>
+  </section>`;
+  $('#retake').onclick = confirmRetake;
+  const filter = $('#only-errors');
+  if (filter) filter.onchange = () => {
+    main.querySelectorAll('.review-item.correct').forEach(el => el.hidden = filter.checked);
+  };
+}
+
 function lesson(key, reveal = false) {
   const repeat = key === 'repeat';
-  const s = state[key];
+  const exam = key === 'exam';
+  const attempt = state.exam;
+  const s = exam ? {ids:attempt.ids, i:attempt.i, picked:attempt.picks[attempt.i], checked:false} : state[key];
   const q = byId.get(s.ids[s.i]), n = s.ids.length;
   const last = s.i + 1 === n;
+  const actionText = exam ? (last ? 'Завершити іспит' : 'Далі') :
+    s.checked ? (last ? 'Завершити заняття' : 'Наступне запитання') : 'Перевірити відповідь';
   main.innerHTML = `<div class="narrow lesson">
     <div class="crumbs">
-      <a class="link" href="${repeat ? '#errors' : '#home'}">${icon('ArrowLeft')}${repeat ? 'Мої помилки' : 'До тем'}</a>
-      <span>Запитання <b>${s.i+1} з ${n}</b></span>
+      <a class="link" href="${repeat ? '#errors' : '#home'}">${icon('ArrowLeft')}${exam ? 'Призупинити' : repeat ? 'Мої помилки' : 'До тем'}</a>
+      <span>${exam ? 'Іспит · ' : 'Запитання '}<b>${s.i+1} з ${n}</b></span>
     </div>
     ${meter(s.i + Number(s.checked), n)}
     <section class="card question">
@@ -452,25 +587,34 @@ function lesson(key, reveal = false) {
           ${q.options.map(o => option(q,s,o)).join('')}
         </fieldset>
         ${s.checked ? explanation(q,s,repeat) : ''}
-        <div class="actions">
+        <div class="actions${exam ? ' exam-actions' : ''}">
+          ${exam && s.i > 0 ? `<button type="button" id="exam-back" class="link">${icon('ArrowLeft')}Назад</button>` : ''}
           <button class="primary" id="submit" ${s.picked.length ? '' : 'disabled'}>
-            ${s.checked ? (last ? 'Завершити заняття' : 'Наступне запитання') : 'Перевірити відповідь'}
-            ${icon(s.checked ? 'ArrowRight' : 'Check')}</button>
+            ${actionText} ${icon(exam ? (last ? 'Check' : 'ArrowRight') : s.checked ? 'ArrowRight' : 'Check')}</button>
         </div>
       </form>
       ${s.checked ? sources(q) : ''}
     </section>
+    ${exam ? `<button id="restart-exam" class="link">${icon('RotateCcw')}Почати іспит заново</button>` : ''}
   </div>`;
   const form = main.querySelector('form');
+  if (exam) $('#restart-exam').onclick = confirmRetake;
+  if (exam && s.i > 0) $('#exam-back').onclick = () => moveExam(s.i - 1);
   form.onchange = () => {
     if (s.checked) return;
     s.picked = [...form.querySelectorAll('input:checked')].map(el => el.value);
+    if (exam) attempt.picks[s.i] = s.picked;
     $('#submit').disabled = !s.picked.length;
     save();
   };
   form.onsubmit = event => {
     event.preventDefault();
     if (!s.picked.length) return;
+    if (exam) {
+      if (last) confirmExam();
+      else moveExam(s.i + 1);
+      return;
+    }
     if (!s.checked) {
       s.checked = true;
       state.answers[q.id] = exact(q, s.picked);
@@ -537,7 +681,7 @@ function render(event) {
     const back = previousHash === location.hash;
     previousHash=null;
     if(back) {
-      document.title='НРК Тренажер — '+(route==='library'?'Навчальні матеріали':'Заняття');
+      document.title='НРК Тренажер — '+(route==='library'?'Навчальні матеріали':route==='exam'?'Результат іспиту':'Заняття');
       return;
     }
   }
@@ -546,6 +690,7 @@ function render(event) {
   const practice = (route === 'study' || route === 'repeat') && state[route];
   document.title = 'НРК Тренажер — ' + (practice ? 'Заняття' : repeat ? 'Мої помилки' : 'Навчання');
   if (practice) lesson(route);
+  else if (route === 'exam') examPage();
   else if (route === 'library') {document.title='Навчальні матеріали — НРК Тренажер'; library()}
   else if (repeat) errors();
   else home();

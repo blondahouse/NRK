@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="Вивчайте будову, безпечну експлуатацію та обслуговування наземних роботизованих комплексів. Обирайте теми, читайте пояснення та повторюйте складні запитання.">
+  <meta name="description" content="Вивчайте будову, безпечну експлуатацію та обслуговування наземних роботизованих комплексів. Обирайте теми, повторюйте складні запитання та складайте іспит з НРК.">
   <title>НРК Тренажер — Навчання</title>
   <link rel="icon" type="image/svg+xml" href="mark.svg">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=exam1">
   <script defer src="icons.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="app.js?v=exam1"></script>
 </head>
 <body>
   <header>
@@ -17,7 +17,8 @@
       <a class="brand" href="#home" aria-label="НРК Тренажер, на головну"><img width="40" height="40" src="mark.svg" alt=""><span>НРК <b>Тренажер</b></span></a>
       <nav aria-label="Розділи">
         <a href="#home" id="home-tab"><span data-icon="BookOpen"></span>Навчання</a>
-        <a href="#library" id="library-tab"><span data-icon="LibraryBig"></span><span>Навчальні матеріали</span></a>
+        <a href="#exam" id="exam-tab"><span data-icon="ClipboardCheck"></span>Іспит</a>
+        <a href="#library" id="library-tab" aria-label="Навчальні матеріали"><span data-icon="LibraryBig"></span><span class="long-label">Навчальні матеріали</span><span class="short-label">Матеріали</span></a>
         <a href="#errors" id="errors-tab"><span data-icon="RotateCcw"></span>Мої помилки <span id="count">0</span></a>
       </nav>
       <div class="tools">
