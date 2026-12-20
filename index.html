@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Вивчайте будову, безпечну експлуатацію та обслуговування наземних роботизованих комплексів. Обирайте теми, читайте пояснення та повторюйте складні запитання.">
+  <title>НРК Тренажер — Навчання</title>
+  <link rel="icon" type="image/svg+xml" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="icons.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap top">
+      <a class="brand" href="#home" aria-label="НРК Тренажер, на головну"><img width="40" height="40" src="mark.svg" alt=""><span>НРК <b>Тренажер</b></span></a>
+      <nav aria-label="Розділи">
+        <a href="#home" id="home-tab"><span data-icon="BookOpen"></span>Навчання</a>
+        <a href="#library" id="library-tab"><span data-icon="LibraryBig"></span><span>Навчальні матеріали</span></a>
+        <a href="#errors" id="errors-tab"><span data-icon="RotateCcw"></span>Мої помилки <span id="count">0</span></a>
+      </nav>
+      <div class="tools">
+        <div class="mastery" title="Кількість запитань, на які ви востаннє відповіли правильно">
+          <svg aria-hidden="true" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15"/><circle id="arc" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="0 100"/></svg>
+          <span>Опановано<strong id="amount">—</strong></span>
+        </div>
+        <button class="icon-btn" id="theme" aria-label="Темна тема"></button>
+      </div>
+    </div>
+  </header>
+  <div class="wrap" id="warning" role="status" hidden>Браузер не дозволяє зберігати дані. Прогрес доступний лише до перезавантаження сторінки.</div>
+  <main id="main" class="wrap" tabindex="-1">
+    <p>Завантаження запитань…</p>
+    <noscript>Для роботи тренажера увімкніть JavaScript.</noscript>
+  </main>
+  <footer class="wrap">
+    <div id="save-note"><span data-icon="Smartphone"></span>Прогрес зберігається в цьому браузері</div>
+    <button id="reset" hidden>Скинути прогрес</button>
+    <p>Під час роботи з технікою дотримуйтеся чинної настанови для вашої моделі й комплектації.</p>
+  </footer>
+  <dialog id="reader" aria-labelledby="book-title"></dialog>
+  <dialog id="modal" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>
