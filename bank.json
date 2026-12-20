@@ -264,7 +264,8 @@
     "O": {
       "title": "OSHA. Контроль небезпечної енергії, 1910.147",
       "format": "web",
-      "url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+      "url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147",
+      "alternateUrl": "https://www.govinfo.gov/content/pkg/CFR-2025-title29-vol5/pdf/CFR-2025-title29-vol5-sec1910-147.pdf"
     }
   },
   "questions": [

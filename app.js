@@ -256,6 +256,9 @@ const shortcuts = {
   S13:'zmiy',S14:'терміт',S17:'терміт S18',S19:'д21',S20:'змій дроїд',S21:'нумо',S25:'клнр',
   S28:'батарея акумулятор',S29:'зв’язок'
 };
+function alternate(s) {
+  return s.alternateUrl ? `<a class="link" href="${esc(s.alternateUrl)}" ${outside}>PDF GovInfo (2025) ${icon('ExternalLink')}</a>` : '';
+}
 function documentCard(id,s) {
   const web = !s.pdf;
   return `<article class="resource">
@@ -266,7 +269,7 @@ function documentCard(id,s) {
     </div>
     ${s.note ? `<p>${esc(s.note)}</p>` : ''}
     <div class="resource-bottom">
-      ${web ? `<a class="link" href="${esc(s.url)}" ${outside}>Відкрити сайт ${icon('ExternalLink')}</a>` :
+      ${web ? `<a class="link" href="${esc(s.url)}" ${outside}>Відкрити сайт ${icon('ExternalLink')}</a>${alternate(s)}` :
         `<a class="link read-link" href="${readerPath(id)}">${icon('BookOpen')}Читати</a>
          <a class="link original" href="${pdfPath(s)}" ${outside}>Відкрити PDF ${icon('ArrowUpRight')}</a>
          <a class="icon-btn" href="${rootPath+s.pdf}" download title="Завантажити PDF" aria-label="Завантажити PDF. ${esc(s.title)}">${icon('Download')}</a>`}
@@ -322,7 +325,7 @@ function sources(q) {
         return `<a class="page-chip read-link" href="${readerPath(id,r.page)}"
           aria-label="Читати. ${esc(s.title)}, ${esc(label)}">${icon('BookOpen')}${esc(label)}</a>`;
       }).join('');
-      return `<li>${title}<div class="source-links">${links}${s.pdf && s.url ? `<a class="link" href="${esc(s.url)}" ${outside}>Оригінал на сайті ${icon('ExternalLink')}</a>` : ''}</div></li>`;
+      return `<li>${title}<div class="source-links">${links}${alternate(s)}${s.pdf && s.url ? `<a class="link" href="${esc(s.url)}" ${outside}>Оригінал на сайті ${icon('ExternalLink')}</a>` : ''}</div></li>`;
     }).join('')}</ul></div>`;
 }
 

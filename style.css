@@ -424,3 +424,5 @@ nav { gap:clamp(12px,2.1vw,28px) }
 @media(max-height:500px) {
   .reader-head,.reader-foot { padding-block:3px }
 }
+
+.resource-bottom:has(a[href*="govinfo.gov"]) { flex-wrap:wrap; row-gap:4px }
