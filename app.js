@@ -8,18 +8,8 @@ const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').repl
 const topicIcons = {
   system: 'Layers', check: 'ShieldCheck', control: 'RadioTower', motion: 'Route',
   battery: 'BatteryFull', charge: 'BatteryCharging', service: 'Wrench', chassis: 'Cog',
-  quality: 'ClipboardCheck', storage: 'Truck', travel: 'Gauge', payload: 'Weight',
-  endurance: 'Clock3', protection: 'Shield', winter: 'Snowflake', workshop: 'Warehouse'
+  quality: 'ClipboardCheck', storage: 'Truck', ttx: 'Gauge'
 };
-const specTopics = new Set(['travel', 'payload', 'endurance', 'protection']);
-// Кілька видань однієї моделі потрапляють до спільної добірки.
-const modelSources = [
-  ['Воля-Е', 'S04'], ['Гулівер', 'S09'], ['Змій · комплекс очищення', 'S07'],
-  ['Змій логістичний', 'S08', 'S13'], ['КНЛР', 'S25'], ['Лють', 'S01'],
-  ['Мангал', 'S16'], ['Рись PRO', 'S11', 'S12'], ['Тарган 2К', 'S02'],
-  ['Тарган 200', 'S32'], ['D-21-12R', 'S19'], ['NUMO', 'S21'], ['SIRKO-S1', 'S10'],
-  ['TerMIT', 'S14'], ['TerMIT 2.0', 'S17'], ['ZMIY DROID 12.7', 'S20']
-];
 const tile = topic => `<span class="tile ${topic}">${icon(topicIcons[topic])}</span>`;
 const qty = (n, one, few, many) => {
   const units = n % 10;
@@ -51,34 +41,68 @@ function write(key, value) {
 function save() {
   write(storageKey, JSON.stringify(state));
 }
+
+// Ключі вилучених у 2.3 запитань потрібні лише для результатів завершених іспитів.
+const legacyKeys = new Map();
+function registerLegacy(first, keys) {
+  keys.split(' ').forEach((key,i) => legacyKeys.set(`NRK-${first+i}`, [...key]));
+}
+registerLegacy(121, 'd c de a b d d bc a c ade b a ad d b c c a d b c bd d a b d a c de b b ce d ac c be a c d b ac ace a c ac a b d ae b c abf a d bd');
+registerLegacy(201, 'bce a d c b a d c b bd ac a d ade c abd');
+
+function restoreExam(e) {
+  if (!e || !Array.isArray(e.ids) || e.ids.length !== examSize || new Set(e.ids).size !== examSize ||
+      !Array.isArray(e.picks) || e.picks.length !== examSize || typeof e.done !== 'boolean' ||
+      !Number.isInteger(e.i) || e.i < 0 || e.i >= examSize) return;
+  const retired = [];
+  for (const [i,id] of e.ids.entries()) {
+    const picked = e.picks[i];
+    if (!Array.isArray(picked) || (!picked.length && (e.done || i < e.i))) return;
+    if (byId.has(id)) {
+      if (!validPick(byId.get(id), picked)) return;
+    } else {
+      if (!legacyKeys.has(id) || new Set(picked).size !== picked.length ||
+          !picked.every(x => typeof x === 'string' && /^[a-f]$/.test(x))) return;
+      retired.push(i);
+    }
+  }
+  const attempt = {ids:e.ids, picks:e.picks, i:e.i, done:e.done};
+  if (!e.done && retired.length) {
+    const spare = sampleExam().filter(id => !e.ids.includes(id));
+    for (const i of retired) {
+      attempt.ids[i] = spare.pop();
+      attempt.picks[i] = [];
+      attempt.i = Math.min(attempt.i, i);
+    }
+    attempt.replaced = true;
+  } else if (!e.done && e.replaced === true) attempt.replaced = true;
+  state.exam = attempt;
+}
 function restore() {
   let saved;
   try { saved = JSON.parse(read(storageKey)); } catch { return; }
-  // У 2.2.0 збережено всі ідентифікатори й ключі попередніх випусків.
-  if (!saved || !(saved.version === bank.version ||
-    (bank.version === '2.2.0' && ['2.0.0','2.1.0'].includes(saved.version)))) return;
+  if (!saved || ![bank.version,'2.0.0','2.1.0','2.2.0'].includes(saved.version)) return;
   for (const id of ordered) {
     if (typeof saved.answers?.[id] === 'boolean') state.answers[id] = saved.answers[id];
   }
   for (const key of ['study', 'repeat']) {
     const s = saved[key];
-    if (!s || !Array.isArray(s.ids) || !s.ids.every(id => byId.has(id)) ||
-      new Set(s.ids).size !== s.ids.length || !Number.isInteger(s.i) ||
-      s.i < 0 || s.i >= s.ids.length || !Array.isArray(s.picked) || typeof s.checked !== 'boolean') continue;
-    const q = byId.get(s.ids[s.i]);
-    if (validPick(q, s.picked) && (!s.checked || s.picked.length)) {
-      state[key] = {ids: s.ids, i: s.i, picked: s.picked, checked: s.checked};
-      if (key === 'study' && ['models','library'].includes(s.origin)) state[key].origin = s.origin;
+    if (!s || !Array.isArray(s.ids) || !s.ids.every(id => byId.has(id) || legacyKeys.has(id)) ||
+        new Set(s.ids).size !== s.ids.length || !Number.isInteger(s.i) ||
+        s.i < 0 || s.i >= s.ids.length || !Array.isArray(s.picked) || typeof s.checked !== 'boolean') continue;
+    const ids = s.ids.filter(id => byId.has(id));
+    const i = s.ids.slice(0,s.i).filter(id => byId.has(id)).length;
+    if (i >= ids.length) continue;
+    const same = ids[i] === s.ids[s.i];
+    const picked = same ? s.picked : [];
+    const checked = same && s.checked;
+    if (validPick(byId.get(ids[i]), picked) && (!checked || picked.length)) {
+      state[key] = {ids, i, picked, checked};
+      if (key === 'study' && s.origin === 'library') state[key].origin = s.origin;
     }
   }
-  const e = saved.exam;
-  if (e && Array.isArray(e.ids) && e.ids.length === examSize && new Set(e.ids).size === examSize &&
-      Array.isArray(e.picks) && e.picks.length === examSize && typeof e.done === 'boolean' &&
-      Number.isInteger(e.i) && e.i >= 0 && e.i < examSize &&
-      e.ids.every((id,i) => byId.has(id) && validPick(byId.get(id), e.picks[i]) &&
-        (e.picks[i].length || (!e.done && i >= e.i)))) {
-    state.exam = {ids:e.ids, picks:e.picks, i:e.i, done:e.done};
-  }
+  restoreExam(saved.exam);
+  if (saved.version !== bank.version) save();
 }
 
 function palette(dark) {
@@ -151,11 +175,8 @@ function home() {
       </div>
     </section>
     <section aria-labelledby="topics-title">
-      <div class="section-bar topic-bar"><h2 id="topics-title">Теми навчання</h2>
-        <div class="topic-tools">
-          <a href="#models" id="models" class="outline">${icon('Gauge')}ТТХ за моделлю</a>
-          <button class="outline" id="choose">${icon('SlidersHorizontal')}Вибрати теми</button>
-        </div>
+      <div class="section-bar"><h2 id="topics-title">Теми навчання</h2>
+        <button class="outline" id="choose">${icon('SlidersHorizontal')}Вибрати теми</button>
       </div>
       <div class="grid">
       ${topics.map(([id, title, ids]) => {
@@ -176,28 +197,6 @@ function home() {
       else start(ids);
     };
   });
-}
-
-function models() {
-  const specs = ordered.filter(id => specTopics.has(byId.get(id).topic));
-  const groups = modelSources.map(([title,...sources]) => ({
-    title, ids:specs.filter(id => byId.get(id).references.some(r => sources.includes(r.sourceId)))
-  }));
-  main.innerHTML = `<section class="models">
-    <a href="#home" class="link">${icon('ArrowLeft')}До тем</a>
-    <div class="section-bar"><h1>ТТХ за моделлю</h1>
-      <button class="primary" id="all-specs">Усі ТТХ · ${specs.length} ${icon('ArrowRight')}</button>
-    </div>
-    <p>Виберіть машину для тренування. Деякі запитання порівнюють кілька моделей або видань настанови.</p>
-    <div class="grid">${groups.map(({title,ids},i) => `
-      <button class="topic" data-model="${i}">
-        <span class="topic-body"><strong>${esc(title)}</strong>
-          <span class="topic-meter">${meter(mastered(ids),ids.length)}<span>${mastered(ids)} з ${ids.length}</span></span>
-        </span>${icon('ChevronRight')}
-      </button>`).join('')}</div>
-  </section>`;
-  $('#all-specs').onclick = () => openGroup(specs,'models');
-  main.querySelectorAll('[data-model]').forEach(el => el.onclick = () => openGroup(groups[el.dataset.model].ids,'models'));
 }
 
 function openDialog(title, content) {
@@ -572,7 +571,7 @@ function examResult(attempt) {
   document.title = 'НРК Тренажер — Результат іспиту';
   const rows = attempt.ids.map((id,i) => {
     const q = byId.get(id), picked = attempt.picks[i];
-    return {q, picked, ok:exact(q, picked)};
+    return {q, picked, ok:exact(q || {correct:legacyKeys.get(id)}, picked)};
   });
   const good = rows.filter(row => row.ok).length;
   const score = good * examPoints;
@@ -596,6 +595,9 @@ function examResult(attempt) {
       ${good < examSize ? `<label class="only-errors"><input id="only-errors" type="checkbox">Лише помилки (${examSize-good})</label>` : ''}
     </div>
     <div class="review-list">${rows.map(({q,picked,ok},i) => {
+      if (!q) return `<div class="card review-item archived ${ok ? 'correct' : 'incorrect'}">
+        <span>${i+1}. ${ok ? 'Правильно' : 'Помилка'}. Запитання з ТТХ вилучено з банку. Результат враховано.</span>
+      </div>`;
       const answer = {picked, checked:true};
       return `<details class="card review-item ${ok ? 'correct' : 'incorrect'}">
         <summary><span class="review-mark">${icon(ok ? 'CircleCheck' : 'CircleAlert')}
@@ -624,7 +626,7 @@ function lesson(key, reveal = false) {
   const last = s.i + 1 === n;
   const back = repeat ? 'errors' : s.origin || 'home';
   const backLabel = exam ? 'Призупинити' : repeat ? 'Мої помилки' :
-    back === 'models' ? 'До моделей' : back === 'library' ? 'До матеріалів' : 'До тем';
+    back === 'library' ? 'До матеріалів' : 'До тем';
   const actionText = exam ? (last ? 'Завершити іспит' : 'Далі') :
     s.checked ? (last ? 'Завершити заняття' : 'Наступне запитання') : 'Перевірити відповідь';
   main.innerHTML = `<div class="narrow lesson">
@@ -633,6 +635,7 @@ function lesson(key, reveal = false) {
       <span>${exam ? 'Іспит · ' : 'Запитання '}<b>${s.i+1} з ${n}</b></span>
     </div>
     ${meter(s.i + Number(s.checked), n)}
+    ${exam && attempt.replaced ? '<p class="exam-update">Банк оновлено. Вилучені запитання замінено, решту відповідей збережено.</p>' : ''}
     <section class="card question">
       <div class="topic-name">${tile(q.topic)}${esc(bank.topics[q.topic])}</div>
       <h1 id="prompt">${esc(q.prompt)}</h1>
@@ -712,7 +715,7 @@ function finish(key) {
   document.title = 'НРК Тренажер — Заняття завершено';
   message('Заняття завершено', again ? 'Запитання, які варто повторити, зібрано в розділі «Мої помилки».' :
     'Ви опрацювали всі запитання цього заняття. Можна перейти до іншої теми або повторити матеріал.',
-    again ? 'До помилок' : origin === 'models' ? 'До моделей' : origin === 'library' ? 'До матеріалів' : 'До тем', again ? 'errors' : origin);
+    again ? 'До помилок' : origin === 'library' ? 'До матеріалів' : 'До тем', again ? 'errors' : origin);
   position();
 }
 function position() {
@@ -747,7 +750,15 @@ function render(event) {
   const practice = (route === 'study' || route === 'repeat') && state[route];
   document.title = 'НРК Тренажер — ' + (practice ? 'Заняття' : repeat ? 'Мої помилки' : 'Навчання');
   if (practice) lesson(route);
-  else if (route === 'models') {document.title='ТТХ за моделлю — НРК Тренажер'; models()}
+  else if (route === 'models' || route === 'ttx') {
+    home();
+    document.title = bank.topics.ttx + ' — НРК Тренажер';
+    const button = $('[data-topic="ttx"]');
+    button.classList.add('highlight');
+    button.focus({preventScroll:true});
+    button.scrollIntoView({block:'center'});
+    return;
+  }
   else if (route === 'exam') examPage();
   else if (route === 'library') {document.title='Навчальні матеріали — НРК Тренажер'; library()}
   else if (repeat) errors();
@@ -760,14 +771,14 @@ async function init() {
   else if(location.protocol === 'file:') {
     await new Promise((resolve,reject)=>{
       const data=document.createElement('script');
-      data.src='./bank-local.js?v=2.2.0';
+      data.src='./bank-local.js?v=2.3.0';
       data.onload=resolve;
       data.onerror=reject;
       document.head.append(data);
     });
     bank=window.nrkBank;
   } else {
-    const response = await fetch('./bank.json?v=2.2.0');
+    const response = await fetch('./bank.json?v=2.3.0');
     if (!response.ok) throw Error('Банк недоступний');
     bank = await response.json();
   }
