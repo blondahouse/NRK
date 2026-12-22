@@ -8,8 +8,18 @@ const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').repl
 const topicIcons = {
   system: 'Layers', check: 'ShieldCheck', control: 'RadioTower', motion: 'Route',
   battery: 'BatteryFull', charge: 'BatteryCharging', service: 'Wrench', chassis: 'Cog',
-  quality: 'ClipboardCheck', storage: 'Truck'
+  quality: 'ClipboardCheck', storage: 'Truck', travel: 'Gauge', payload: 'Weight',
+  endurance: 'Clock3', protection: 'Shield', winter: 'Snowflake', workshop: 'Warehouse'
 };
+const specTopics = new Set(['travel', 'payload', 'endurance', 'protection']);
+// Кілька видань однієї моделі потрапляють до спільної добірки.
+const modelSources = [
+  ['Воля-Е', 'S04'], ['Гулівер', 'S09'], ['Змій · комплекс очищення', 'S07'],
+  ['Змій логістичний', 'S08', 'S13'], ['КНЛР', 'S25'], ['Лють', 'S01'],
+  ['Мангал', 'S16'], ['Рись PRO', 'S11', 'S12'], ['Тарган 2К', 'S02'],
+  ['Тарган 200', 'S32'], ['D-21-12R', 'S19'], ['NUMO', 'S21'], ['SIRKO-S1', 'S10'],
+  ['TerMIT', 'S14'], ['TerMIT 2.0', 'S17'], ['ZMIY DROID 12.7', 'S20']
+];
 const tile = topic => `<span class="tile ${topic}">${icon(topicIcons[topic])}</span>`;
 const qty = (n, one, few, many) => {
   const units = n % 10;
@@ -44,7 +54,9 @@ function save() {
 function restore() {
   let saved;
   try { saved = JSON.parse(read(storageKey)); } catch { return; }
-  if (!saved || !(saved.version === bank.version || (saved.version === '2.0.0' && bank.version === '2.1.0'))) return;
+  // У 2.2.0 збережено всі ідентифікатори й ключі попередніх випусків.
+  if (!saved || !(saved.version === bank.version ||
+    (bank.version === '2.2.0' && ['2.0.0','2.1.0'].includes(saved.version)))) return;
   for (const id of ordered) {
     if (typeof saved.answers?.[id] === 'boolean') state.answers[id] = saved.answers[id];
   }
@@ -56,6 +68,7 @@ function restore() {
     const q = byId.get(s.ids[s.i]);
     if (validPick(q, s.picked) && (!s.checked || s.picked.length)) {
       state[key] = {ids: s.ids, i: s.i, picked: s.picked, checked: s.checked};
+      if (key === 'study' && ['models','library'].includes(s.origin)) state[key].origin = s.origin;
     }
   }
   const e = saved.exam;
@@ -102,11 +115,16 @@ function go(route) {
   if (location.hash === '#' + route) render();
   else location.hash = route;
 }
-function start(ids, key = 'study') {
+function start(ids, key = 'study', origin = null) {
   if (!ids.length) return;
   state[key] = {ids, i: 0, picked: [], checked: false};
+  if (origin) state[key].origin = origin;
   save();
   go(key);
+}
+function openGroup(ids, origin) {
+  if (state.study?.origin === origin && state.study.ids.join() === ids.join()) go('study');
+  else start(ids,'study',origin);
 }
 function meter(n, total) {
   return `<span class="track"><span style="width:${100*n/total}%"></span></span>`;
@@ -133,8 +151,11 @@ function home() {
       </div>
     </section>
     <section aria-labelledby="topics-title">
-      <div class="section-bar"><h2 id="topics-title">Теми навчання</h2>
-        <button class="outline" id="choose">${icon('SlidersHorizontal')}Вибрати теми</button>
+      <div class="section-bar topic-bar"><h2 id="topics-title">Теми навчання</h2>
+        <div class="topic-tools">
+          <a href="#models" id="models" class="outline">${icon('Gauge')}ТТХ за моделлю</a>
+          <button class="outline" id="choose">${icon('SlidersHorizontal')}Вибрати теми</button>
+        </div>
       </div>
       <div class="grid">
       ${topics.map(([id, title, ids]) => {
@@ -155,6 +176,28 @@ function home() {
       else start(ids);
     };
   });
+}
+
+function models() {
+  const specs = ordered.filter(id => specTopics.has(byId.get(id).topic));
+  const groups = modelSources.map(([title,...sources]) => ({
+    title, ids:specs.filter(id => byId.get(id).references.some(r => sources.includes(r.sourceId)))
+  }));
+  main.innerHTML = `<section class="models">
+    <a href="#home" class="link">${icon('ArrowLeft')}До тем</a>
+    <div class="section-bar"><h1>ТТХ за моделлю</h1>
+      <button class="primary" id="all-specs">Усі ТТХ · ${specs.length} ${icon('ArrowRight')}</button>
+    </div>
+    <p>Виберіть машину для тренування. Деякі запитання порівнюють кілька моделей або видань настанови.</p>
+    <div class="grid">${groups.map(({title,ids},i) => `
+      <button class="topic" data-model="${i}">
+        <span class="topic-body"><strong>${esc(title)}</strong>
+          <span class="topic-meter">${meter(mastered(ids),ids.length)}<span>${mastered(ids)} з ${ids.length}</span></span>
+        </span>${icon('ChevronRight')}
+      </button>`).join('')}</div>
+  </section>`;
+  $('#all-specs').onclick = () => openGroup(specs,'models');
+  main.querySelectorAll('[data-model]').forEach(el => el.onclick = () => openGroup(groups[el.dataset.model].ids,'models'));
 }
 
 function openDialog(title, content) {
@@ -257,20 +300,25 @@ const categories = {all:'Усі', manual:'Настанови', slides:'През�
 const category = (id,s) => {
   if (s.format === 'web') return 'web';
   if (s.format === 'pptx') return 'slides';
-  return ['S05','S06','S15','S23'].includes(id) ? 'other' : 'manual';
+  return ['S05','S06','S15','S23','S33'].includes(id) ? 'other' : 'manual';
 };
 const normalize = s => s.toLocaleLowerCase('uk').normalize('NFC').replaceAll(/[^а-яіїєґa-z0-9]+/gu,'');
 const shortcuts = {
   S01:'liut lyut',S02:'targan tarhan',S03:'акумулятор батарея',S04:'volia volya',
   S05:'акб bms заряджання',S06:'qgroundcontrol',S08:'zmiy',S10:'сірко',S11:'rys',S12:'rys',
   S13:'zmiy',S14:'терміт',S17:'терміт S18',S19:'д21',S20:'змій дроїд',S21:'нумо',S25:'клнр',
-  S28:'батарея акумулятор',S29:'зв’язок'
+  S28:'батарея акумулятор',S29:'зв’язок',S32:'targan tarhan camscanner тарган200',
+  S33:'зима зимова зимові холод мороз майстерня методичні рекомендації безпілотні наземні системи'
 };
 function alternate(s) {
   return s.alternateUrl ? `<a class="link" href="${esc(s.alternateUrl)}" ${outside}>PDF GovInfo (2025) ${icon('ExternalLink')}</a>` : '';
 }
+function sourceQuestions(id) {
+  return ordered.filter(qid => byId.get(qid).references.some(r => r.sourceId === id));
+}
 function documentCard(id,s) {
   const web = !s.pdf;
+  const count = web ? 0 : sourceQuestions(id).length;
   return `<article class="resource">
     <div class="resource-top">
       <span class="tile">${icon(web ? 'Globe' : 'FileText')}</span>
@@ -283,7 +331,9 @@ function documentCard(id,s) {
         `<a class="link read-link" href="${readerPath(id)}">${icon('BookOpen')}Читати</a>
          <a class="link original" href="${pdfPath(s)}" ${outside}>Відкрити PDF ${icon('ArrowUpRight')}</a>
          <a class="icon-btn" href="${rootPath+s.pdf}" download title="Завантажити PDF" aria-label="Завантажити PDF. ${esc(s.title)}">${icon('Download')}</a>`}
-    </div></article>`;
+    </div>
+    ${count ? `<button class="source-study" data-source="${id}">${icon('CircleHelp')}За матеріалом · ${questions(count)} ${icon('ChevronRight')}</button>` : ''}
+  </article>`;
 }
 function library() {
   const docs = Object.entries(bank.sources).filter(([,s])=>!s.aliasOf);
@@ -311,6 +361,9 @@ function library() {
     $('#matches').textContent = `Показано ${results.length} із ${docs.length}`;
     $('#empty').hidden = !!results.length;
     $('#catalog').innerHTML = results.map(([id,s])=>documentCard(id,s)).join('');
+    $('#catalog').querySelectorAll('[data-source]').forEach(el => {
+      el.onclick = () => openGroup(sourceQuestions(el.dataset.source),'library');
+    });
   }
   field.oninput = filter;
   buttons.forEach(el=>el.onclick=()=>{libraryFilter=el.dataset.filter;filter()});
@@ -569,11 +622,14 @@ function lesson(key, reveal = false) {
   const s = exam ? {ids:attempt.ids, i:attempt.i, picked:attempt.picks[attempt.i], checked:false} : state[key];
   const q = byId.get(s.ids[s.i]), n = s.ids.length;
   const last = s.i + 1 === n;
+  const back = repeat ? 'errors' : s.origin || 'home';
+  const backLabel = exam ? 'Призупинити' : repeat ? 'Мої помилки' :
+    back === 'models' ? 'До моделей' : back === 'library' ? 'До матеріалів' : 'До тем';
   const actionText = exam ? (last ? 'Завершити іспит' : 'Далі') :
     s.checked ? (last ? 'Завершити заняття' : 'Наступне запитання') : 'Перевірити відповідь';
   main.innerHTML = `<div class="narrow lesson">
     <div class="crumbs">
-      <a class="link" href="${repeat ? '#errors' : '#home'}">${icon('ArrowLeft')}${exam ? 'Призупинити' : repeat ? 'Мої помилки' : 'До тем'}</a>
+      <a class="link" href="#${back}">${icon('ArrowLeft')}${backLabel}</a>
       <span>${exam ? 'Іспит · ' : 'Запитання '}<b>${s.i+1} з ${n}</b></span>
     </div>
     ${meter(s.i + Number(s.checked), n)}
@@ -647,15 +703,16 @@ function lesson(key, reveal = false) {
   }
 }
 function finish(key) {
+  const origin = state[key].origin || 'home';
   const again = state[key].ids.some(id => state.answers[id] === false) || (key === 'repeat' && mistakes().length > 0);
   state[key] = null;
   save();
-  const route = key === 'repeat' ? 'errors' : 'home';
+  const route = key === 'repeat' ? 'errors' : origin;
   history.replaceState(null, '', '#' + route);
   document.title = 'НРК Тренажер — Заняття завершено';
   message('Заняття завершено', again ? 'Запитання, які варто повторити, зібрано в розділі «Мої помилки».' :
     'Ви опрацювали всі запитання цього заняття. Можна перейти до іншої теми або повторити матеріал.',
-    again ? 'До помилок' : 'До тем', again ? 'errors' : 'home');
+    again ? 'До помилок' : origin === 'models' ? 'До моделей' : origin === 'library' ? 'До матеріалів' : 'До тем', again ? 'errors' : origin);
   position();
 }
 function position() {
@@ -690,6 +747,7 @@ function render(event) {
   const practice = (route === 'study' || route === 'repeat') && state[route];
   document.title = 'НРК Тренажер — ' + (practice ? 'Заняття' : repeat ? 'Мої помилки' : 'Навчання');
   if (practice) lesson(route);
+  else if (route === 'models') {document.title='ТТХ за моделлю — НРК Тренажер'; models()}
   else if (route === 'exam') examPage();
   else if (route === 'library') {document.title='Навчальні матеріали — НРК Тренажер'; library()}
   else if (repeat) errors();
@@ -702,14 +760,14 @@ async function init() {
   else if(location.protocol === 'file:') {
     await new Promise((resolve,reject)=>{
       const data=document.createElement('script');
-      data.src='./bank-local.js';
+      data.src='./bank-local.js?v=2.2.0';
       data.onload=resolve;
       data.onerror=reject;
       document.head.append(data);
     });
     bank=window.nrkBank;
   } else {
-    const response = await fetch('./bank.json');
+    const response = await fetch('./bank.json?v=2.2.0');
     if (!response.ok) throw Error('Банк недоступний');
     bank = await response.json();
   }
